@@ -146,7 +146,7 @@ Every change of state is written by `queue` alone, with an event.
   Findings from a model are only comments on the pull request.
 - **See:** [conyard review](COMMANDS.md#conyard-review), [Approved on the board](BOARD.md#the-board-page), [no worker is working](TROUBLESHOOTING.md#no-worker-is-working).
 
-A card with a pull request stands in the column [Code review](BOARD.md#the-board-page) until a reviewer that is on has read its newest commit and GitHub's checks have ended, and then in [Ready for you](BOARD.md#the-board-page). Without a reviewer that is on it goes straight to Ready for you once the checks have passed. A failed check on GitHub moves it to [Needs you](BOARD.md#the-board-page).
+A card with a pull request stands in the column [Code review](BOARD.md#the-board-page) until a reviewer that is on has read its newest commit and GitHub's checks have passed, and then in [Ready for you](BOARD.md#the-board-page). Without a reviewer that is on it goes straight to Ready for you once the checks have passed. A failed check on GitHub moves it to [Needs you](BOARD.md#the-board-page).
 
 ## 11. Merge
 

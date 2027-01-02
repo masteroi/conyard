@@ -18,8 +18,8 @@ Text pairs reach at least 4.5:1 contrast.
 |---|---|---|
 | Waiting (proposed, queued) | grey (`--muted`) | still |
 | Working, checking | blue (`--work` on `--work-soft`) | breathes once every `--breath` (2.4s) |
-| Needs you | amber (`--amber-text` on `--amber-soft`) | still |
-| Review, approved, done | green (`--ok` on `--ok-soft`) | still |
+| Needs you, and a code review that waits | amber (`--amber-text` on `--amber-soft`) | still |
+| Ready for you, approved, done | green (`--ok` on `--ok-soft`) | still |
 | Failed | red (`--bad` on `--bad-soft`) | still |
 
 Blue is the only colour that moves; one breath is `--breath`, 2.4s.
