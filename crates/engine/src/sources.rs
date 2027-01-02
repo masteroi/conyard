@@ -29,11 +29,12 @@ pub struct Found {
     pub ready: Result<Contract, String>,
 }
 
-/// What happened when a failed job was offered one more run.
+/// What counts after a failed job was offered one more run.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Repeat {
-    /// It runs again now, or did so since this link was made. The newest link says how it ended.
-    Started,
+    /// Its failure does not count yet: it runs again now or did so since this link was made, or it
+    /// cannot run again before the other jobs of the run end. A later look finds out.
+    Waits,
     /// This link is to a later run of the job, so its failure counts.
     Already,
 }
@@ -129,13 +130,22 @@ impl GitHub {
         let words = ["api", "--paginate", &path, "--jq", line];
         let all = publish::tool("gh", &words, &self.dir)?;
         let next = next_step(&found, &all)?;
+        if next == Next::Person {
+            return Ok(None);
+        }
         if next == Next::Repeat {
+            // GitHub repeats nothing while other jobs of the run still work.
+            let path = format!("repos/{repo}/actions/runs/{run}");
+            let now = publish::tool("gh", &["api", &path, "--jq", ".status"], &self.dir)?;
+            if now.trim() != "completed" {
+                return Ok(Some(Repeat::Waits));
+            }
             let words = ["run", "rerun", &run, "--repo", &repo, "--failed"];
             publish::tool("gh", &words, &self.dir)?;
         }
         Ok(Some(match next {
             Next::Counts => Repeat::Already,
-            Next::Repeat | Next::Newer => Repeat::Started,
+            _ => Repeat::Waits,
         }))
     }
 
@@ -249,6 +259,8 @@ fn said_about(json: &str, check: &str) -> Result<Option<bool>, String> {
 /// What a link to a failed job asks for.
 #[derive(Debug, PartialEq, Eq)]
 enum Next {
+    /// The job waits for a person, so it did not fail.
+    Person,
     /// The job ran only once so far.
     Repeat,
     /// The job ran again since this link was made, and another link says how that ended.
@@ -263,6 +275,9 @@ enum Next {
 /// attempt before or after those is another run of it.
 fn next_step(found: &str, all: &str) -> Result<Next, String> {
     let text = |v: &Value| v.as_str().map(str::to_string);
+    if field(found, "conclusion", text).is_ok_and(|c| c == "action_required") {
+        return Ok(Next::Person);
+    }
     let name = field(found, "name", text)?;
     let start = field(found, "started_at", text)?;
     let runs: Vec<(u64, &str)> = all
@@ -526,6 +541,8 @@ mod tests {
         assert_eq!(next("09:00", &[one]), Ok(Next::Repeat));
         assert_eq!(next("09:00", &[one, lint, two]), Ok(Next::Newer));
         assert_eq!(next("10:00", &[one, lint, two]), Ok(Next::Counts));
+        let waits = r#"{"name": "test (linux)", "conclusion": "action_required"}"#;
+        assert_eq!(next_step(waits, one), Ok(Next::Person));
         // A person repeated only `lint`, before or after: this job is listed again each time.
         let copy = "2 09:00 test (linux)";
         assert_eq!(next("09:00", &[one, lint, copy]), Ok(Next::Repeat));

@@ -175,6 +175,7 @@ conyard review --watch
 ### conyard sync
 
 Learn from GitHub which pull requests were merged or closed and which awaited issues were closed as completed.
+For a project in [`[repairs]`](SETTINGS.md#repairs) a result whose check failed there goes back to its worker, or the task says why a person has to look.
 Prints each changed task and each finished issue, and errors when something went wrong; prints `Nothing changed on GitHub.` when there was neither. `conyard list` shows all tasks.
 ```sh
 conyard sync

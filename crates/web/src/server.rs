@@ -192,7 +192,7 @@ fn ask_about_pull_requests(home: &Path) -> Result<(), String> {
     if !awaited && !anything_to_ask(&waiting) {
         return Ok(());
     }
-    publish::sync(&mut Queue::open(home)?)
+    publish::sync(&mut Queue::open(home)?, home)
 }
 
 /// The decision to ask GitHub, pure so it needs neither a queue nor a network.

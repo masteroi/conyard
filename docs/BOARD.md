@@ -37,7 +37,7 @@ Eight columns follow, in this order:
 7. **Approved** — a person approved the pull request; ready to merge. An approved card stays here even while a new commit waits for review, but not while GitHub's checks fail or are not finished.
 8. **Done** — merged work, newest first. Older merged tasks fold away, and a note says how many more are in the archive. Rejected and cancelled tasks fold away too.
 
-On the web board a pull request stands under Ready for you only when GitHub's checks of its newest commit passed, or when its project has no checks on GitHub; the card then says `no checks on GitHub`. A failed check moves it to Needs you with the failure and a link to the check, and checks still running or of unknown answer move it to Code review with a `Waits` look.
+On the web board a pull request stands under Ready for you only when GitHub's checks of its newest commit passed, or when its project has no checks on GitHub; the card then says `no checks on GitHub`. A failed check moves it to Needs you with the failure, a link to the check and, where [repairs](SETTINGS.md#repairs) are on, why no repair runs, and checks still running or of unknown answer move it to Code review with a `Waits` look.
 
 On a narrow screen, a row of column names with their counts lets you move sideways to one column at a time, and live updates keep your place.
 

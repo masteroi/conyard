@@ -9,7 +9,10 @@ use crate::{
     process,
     queue::{Queue, Review, Reviewer, State},
     recheck::{self, Recheck},
+    repair,
     run::{self, Place},
+    settings::Settings,
+    sources::GitHub,
     workspace::{git, git_index, main_ref},
 };
 use serde_json::Value;
@@ -192,9 +195,7 @@ fn publish_with(
             // Only proven work without a publication is joined with the newest code.
             fresh::fetch(root, SystemTime::now())?;
             let main = main_ref(root)?;
-            let newest = git(root, &["rev-parse", &format!("{main}^{{commit}}")])?
-                .trim()
-                .to_string();
+            let newest = commit_of(root, &main)?;
             if let Some(why) = queue.held_at(id, &newest)? {
                 return Err(why);
             }
@@ -771,6 +772,11 @@ fn look_at(url: &str, root: &Path, me: &str) -> Result<(PrView, Option<State>), 
     Ok((view, to))
 }
 
+fn commit_of(root: &Path, name: &str) -> Result<String, String> {
+    let commit = git(root, &["rev-parse", &format!("{name}^{{commit}}")])?;
+    Ok(commit.trim().to_string())
+}
+
 /// Gets the newest code. A project without `origin` starts its tasks from its own main
 /// branch, so there is nothing to get.
 fn fetch_origin(root: &Path) -> Result<(), String> {
@@ -808,14 +814,19 @@ fn look_at_issue(project: &str, number: i64) -> Result<bool, String> {
 pub struct SyncChanges {
     pub changes: Vec<(i64, State)>,
     pub done_issues: Vec<i64>,
+    /// Tasks whose worker repairs a failed check, each with the round.
+    pub repairs: Vec<(i64, i64)>,
     pub errors: Vec<String>,
 }
 
 /// Learns which pull requests were merged or closed and which awaited issues were
 /// closed as completed, and returns the changes and errors. No database lock is held
-/// while GitHub is asked.
-pub fn sync_changes(queue: &mut Queue) -> Result<SyncChanges, String> {
+/// while GitHub is asked. A result whose checks failed there may go back to its worker, when the
+/// settings in `conyard_home` allow it for its project.
+pub fn sync_changes(queue: &mut Queue, conyard_home: &Path) -> Result<SyncChanges, String> {
     let mut found = SyncChanges::default();
+    // Read each time, so that switching it off needs no restart.
+    let repairs = Settings::look(conyard_home).repairs;
     // Our login is asked once for each project, because two projects may use different
     // accounts, and only when there is a pull request to read.
     let mut logins: HashMap<String, String> = HashMap::new();
@@ -879,6 +890,7 @@ pub fn sync_changes(queue: &mut Queue) -> Result<SyncChanges, String> {
         if saved.is_ok() {
             saved = queue.record_review(task.id, view.review, &view.reviewers);
         }
+        let open = to.is_none();
         // The user decided on GitHub; this only records it.
         if let (Ok(()), Some(to)) = (&saved, to) {
             saved = queue.decide(task.id, to, Some(&url));
@@ -891,6 +903,25 @@ pub fn sync_changes(queue: &mut Queue) -> Result<SyncChanges, String> {
                 .errors
                 .push(format!("Task {} could not be synced: {why}", task.id));
             break;
+        }
+        if open {
+            let newest = || {
+                fresh::fetch(root, SystemTime::now())?;
+                commit_of(root, &main_ref(root)?)
+            };
+            let rounds = repairs.rounds(root);
+            let github = GitHub::new(root);
+            match repair::act(
+                queue, task.id, &view.head, &view.ci, rounds, &newest, &github,
+            ) {
+                Ok(None) => {}
+                Ok(Some(round)) => found.repairs.push((task.id, round)),
+                // The next sync tries again.
+                Err(why) => found.errors.push(format!(
+                    "The failed check of task {} could not be looked at: {why}",
+                    task.id
+                )),
+            }
         }
     }
     // Asked after the pull requests. One broken answer does not stop the other issues.
@@ -936,16 +967,19 @@ pub fn sync_changes(queue: &mut Queue) -> Result<SyncChanges, String> {
 
 /// Learns which pull requests were merged or closed, which awaited issues were done,
 /// and prints each change once.
-pub fn sync(queue: &mut Queue) -> Result<(), String> {
-    let found = sync_changes(queue)?;
+pub fn sync(queue: &mut Queue, conyard_home: &Path) -> Result<(), String> {
+    let found = sync_changes(queue, conyard_home)?;
     for (id, to) in &found.changes {
         println!("Task {id} is now {}.", to.name());
     }
     for number in &found.done_issues {
         println!("Issue {number} is done, so tasks that waited for it can start.");
     }
+    for (id, round) in &found.repairs {
+        println!("Task {id} goes back to work, because a check failed on GitHub: repair {round}.");
+    }
     if found.errors.is_empty() {
-        if found.changes.is_empty() && found.done_issues.is_empty() {
+        if found.changes.is_empty() && found.done_issues.is_empty() && found.repairs.is_empty() {
             println!("Nothing changed on GitHub.");
         }
         Ok(())

@@ -179,7 +179,7 @@ The path above works today with the steps you start yourself.
 What is **planned** is that these four happen without you.
 
 - A review does not start by itself: `conyard review` works, but you run it, or keep `conyard review --watch` running and set the label (#769).
-- Findings do not go back to a worker: they are comments on the pull request and no task or attempt is started from them (#497).
+- Findings of a review do not go back to a worker, only a failed check does, for the projects in [`[repairs]`](SETTINGS.md#repairs): findings are comments on the pull request and no task or attempt is started from them (#497).
 - Nothing merges by itself: only you merge on GitHub or run `conyard apply`; `sync` only records what GitHub did (#498).
 - No Linux computer runs it all the time yet: the workflows here only check and label pull requests, and `--watch` commands work only while your own computer runs them (#191).
 

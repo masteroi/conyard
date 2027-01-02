@@ -69,6 +69,13 @@
 # checks_at_once = 2                   # usually a quarter of the processors
 # results_waiting = 5                  # for each project; then its other tasks hold
 #
+# When a check of a pull request fails on GitHub, Conyard can send the result back to its
+# worker with the proof. This is off until you name a project here.
+#
+# [repairs]
+# projects = ["/full/path/of/project"]
+# rounds = 2                           # for one pull request, at most 5; then you are asked
+#
 # One further address for the board, for your own devices in a private network. Nothing else
 # reaches the board. See docs/SETTINGS.md before you use it.
 #

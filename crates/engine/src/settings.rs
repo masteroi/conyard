@@ -179,7 +179,44 @@ pub struct Settings {
     #[serde(default)]
     pub work: Work,
     #[serde(default)]
+    pub repairs: Repairs,
+    #[serde(default)]
     pub board: Board,
+}
+
+/// `[repairs]`: what happens when a check of a pull request fails on GitHub. The defaults stand
+/// only here.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Repairs {
+    /// Folders of the projects whose results go back to their worker. Empty: none.
+    projects: Vec<PathBuf>,
+    /// Repairs of one pull request. Then a person is asked.
+    rounds: u32,
+}
+
+/// No setting allows more, because each round costs a whole attempt and a run on GitHub.
+const MOST_ROUNDS: u32 = 5;
+
+impl Default for Repairs {
+    fn default() -> Self {
+        Self {
+            projects: Vec::new(),
+            rounds: 2,
+        }
+    }
+}
+
+impl Repairs {
+    /// How many repairs one pull request of this project may have; 0 when it is not switched on.
+    pub fn rounds(&self, project: &Path) -> i64 {
+        let same = |p: &PathBuf| p == project || fs::canonicalize(p).is_ok_and(|p| p == project);
+        if self.projects.iter().any(same) {
+            self.rounds.min(MOST_ROUNDS).into()
+        } else {
+            0
+        }
+    }
 }
 
 /// How the board can be reached besides the address on this computer.
@@ -314,6 +351,22 @@ mod tests {
         assert_eq!(read(""), 5);
         assert_eq!(read("[work]\nresults_waiting = 12\n"), 12);
         assert_eq!(read("[work]\nresults_waiting = 0\n"), 1);
+    }
+
+    #[test]
+    fn repairs_are_off_until_a_project_is_named_and_never_more_than_five() {
+        let rounds = |text: &str, project: &str| {
+            let settings: Settings = toml::from_str(text).unwrap();
+            settings.repairs.rounds(Path::new(project))
+        };
+        assert_eq!(rounds("", "/a"), 0);
+        assert_eq!(rounds("[repairs]\nrounds = 3\n", "/a"), 0);
+        let on = "[repairs]\nprojects = ['/a']\n";
+        assert_eq!((rounds(on, "/a"), rounds(on, "/a/b")), (2, 0));
+        for (set, wanted) in [(0, 0), (1, 1), (5, 5), (99, 5)] {
+            assert_eq!(rounds(&format!("{on}rounds = {set}\n"), "/a"), wanted);
+        }
+        assert!(toml::from_str::<Settings>("[repairs]\nround = 1\n").is_err());
     }
 
     #[test]

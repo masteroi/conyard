@@ -113,6 +113,35 @@ impl Queue {
         Ok(Repair::Started(round))
     }
 
+    /// Keeps why a person has to look at the failed checks of a result in review. The task stays
+    /// in review, and the history gets each reason once.
+    pub fn repair_asks(&mut self, id: i64, why: &str) -> Result<(), String> {
+        let tx = self.write()?;
+        let changed = tx
+            .execute(
+                "UPDATE tasks SET reason = ?1
+                 WHERE id = ?2 AND state = 'review' AND reason IS NOT ?1",
+                params![why, id],
+            )
+            .map_err(text)?;
+        if changed > 0 {
+            event(&tx, id, None, "no_repair", why)?;
+        }
+        tx.commit().map_err(text)
+    }
+
+    /// Forgets that reason, because the checks passed or the pull request has another commit.
+    pub fn repair_settled(&mut self, id: i64) -> Result<(), String> {
+        let tx = self.write()?;
+        tx.execute(
+            "UPDATE tasks SET reason = NULL
+             WHERE id = ?1 AND state = 'review' AND reason IS NOT NULL",
+            [id],
+        )
+        .map_err(text)?;
+        tx.commit().map_err(text)
+    }
+
     /// The newest repair of the task, while its commit is still the newest commit of the pull
     /// request. None in a database from before repairs existed.
     pub fn repair(&self, id: i64) -> Result<Option<(i64, String, Proof)>, String> {

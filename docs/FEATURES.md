@@ -77,6 +77,10 @@ Other pages in `docs`:
   Command/page: [`conyard sync`](COMMANDS.md#conyard-sync), [Guide §11](GUIDE.md#11-merge).
   Limits: only reports what GitHub already did; it never merges.
 
+- **Repair a failed check** — Send a result whose check failed on GitHub back to its worker, and push the repair to the same pull request.
+  Command/page: [Settings](SETTINGS.md#repairs), [`conyard sync`](COMMANDS.md#conyard-sync).
+  Limits: off until a project is named; only GitHub Actions; not when the check fails on the main branch too; at most `rounds` repairs, then you are asked.
+
 - **Pull the labelled issues** — See which issues of one label Conyard would take, and why not the others.
   Command/page: [`conyard pull`](COMMANDS.md#conyard-pull).
   Limits: reads GitHub and the queue only; it never adds, starts or changes a task. `--label` names the label.

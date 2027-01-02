@@ -138,7 +138,11 @@ impl Overview {
                         failed.len() - 1
                     )
                 };
-                Some(Held::Failed(text))
+                // Why no repair runs, when a person has to look.
+                Some(Held::Failed(match &card.reason {
+                    Some(why) => format!("{text}. {}", why.lines().next().unwrap_or("")),
+                    None => text,
+                }))
             }
             Ci::Running => Some(Held::Waits("GitHub is checking".into())),
             Ci::Unknown => Some(Held::Waits(
@@ -1279,6 +1283,21 @@ mod tests {
                 true
             )),
             Some(Held::Failed("GitHub: build and 2 more failed".into()))
+        );
+        let mut asks = ci_card(
+            Ci::Failed(vec![crate::ci::FailedCheck {
+                name: "build".into(),
+                link: None,
+            }]),
+            queue::State::Review,
+            true,
+        );
+        asks.reason = Some("build fails on the main branch too\nmore".into());
+        assert_eq!(
+            view.held(&asks),
+            Some(Held::Failed(
+                "GitHub: build failed. build fails on the main branch too".into()
+            ))
         );
         assert_eq!(
             view.held(&ci_card(Ci::Running, queue::State::Review, true)),

@@ -633,8 +633,8 @@ pub fn publish(id: i64) -> Result<(), String> {
 
 /// `conyard sync`
 pub fn sync() -> Result<(), String> {
-    let mut queue = open()?;
-    publish::sync(&mut queue)
+    let home = Place::find()?.conyard_home;
+    publish::sync(&mut Queue::open(&home)?, &home)
 }
 
 /// The two lines `conyard run` prints when its worker only does not answer.
@@ -726,7 +726,7 @@ fn work_loop(
         publish_proven(Instant::now(), queue, &mut retries, &publish_one, |line| {
             println!("{line}")
         })?;
-        sync_or_say(queue, &mut sync_error);
+        sync_or_say(place, queue, &mut sync_error);
     }
     while !stopping() {
         // An old worker must not take a task from a database made by a newer one.
@@ -750,7 +750,7 @@ fn work_loop(
                 thread::sleep(Duration::from_secs(2));
                 // A merged pull request frees its files for the next task.
                 if publish && asked.elapsed() > Duration::from_secs(60) {
-                    sync_or_say(queue, &mut sync_error);
+                    sync_or_say(place, queue, &mut sync_error);
                     asked = Instant::now();
                 }
             }
@@ -783,8 +783,8 @@ fn sync_error_step(last: Option<&str>, result: &Result<(), String>) -> (bool, Op
 
 /// Without a connection the work goes on, and the next try learns the same.
 /// The error is printed only when its message changes.
-fn sync_or_say(queue: &mut Queue, last_error: &mut Option<String>) {
-    let result = publish::sync(queue);
+fn sync_or_say(place: &Place, queue: &mut Queue, last_error: &mut Option<String>) {
+    let result = publish::sync(queue, &place.conyard_home);
     let (say, next) = sync_error_step(last_error.as_deref(), &result);
     *last_error = next;
     if say && let Err(why) = result {
