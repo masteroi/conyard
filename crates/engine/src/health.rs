@@ -594,6 +594,24 @@ fn read_settings(conyard_home: &Path) -> Option<Settings> {
     }
 }
 
+/// The newest modification time of the plain files directly in `dir`, or of `dir` itself when it
+/// holds none. Folders and links inside it do not count.
+fn newest_sign(dir: &Path) -> Option<SystemTime> {
+    let entries = fs::read_dir(dir).ok()?;
+    let newest = entries
+        .flatten()
+        .filter_map(|entry| {
+            let meta = fs::symlink_metadata(entry.path()).ok()?;
+            meta.is_file().then_some(meta)
+        })
+        .filter_map(|meta| meta.modified().ok())
+        .max();
+    match newest {
+        Some(at) => Some(at),
+        None => fs::metadata(dir).ok()?.modified().ok(),
+    }
+}
+
 fn tasks(conyard_home: &Path, queue: Option<&Queue>, now: i64) -> Vec<Task> {
     let Ok(view) = overview::read(conyard_home) else {
         return Vec::new();
@@ -624,8 +642,7 @@ fn tasks(conyard_home: &Path, queue: Option<&Queue>, now: i64) -> Vec<Task> {
                 state: card.state,
                 reason: card.reason,
                 sign_of_life: work::newest_run(conyard_home, card.id)
-                    .and_then(|dir| fs::metadata(dir.join("events.jsonl")).ok())
-                    .and_then(|m| m.modified().ok())
+                    .and_then(|dir| newest_sign(&dir))
                     .and_then(|at| at.duration_since(UNIX_EPOCH).ok())
                     .map(|d| d.as_secs())
                     .map(|at| now.saturating_sub(at as i64).max(0) as u64),
@@ -1318,6 +1335,65 @@ mod tests {
         );
     }
 
+    fn set_time(path: &Path, at: SystemTime) {
+        fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(at)
+            .unwrap();
+    }
+
+    #[test]
+    fn newest_sign_of_a_folder_that_cannot_be_read_is_none() {
+        let home = tempfile::tempdir().unwrap();
+        assert_eq!(newest_sign(&home.path().join("missing")), None);
+    }
+
+    #[test]
+    fn newest_sign_of_an_empty_folder_is_its_own_time() {
+        let home = tempfile::tempdir().unwrap();
+        let own = fs::metadata(home.path()).unwrap().modified().unwrap();
+        assert_eq!(newest_sign(home.path()), Some(own));
+    }
+
+    #[test]
+    fn newest_sign_takes_the_newer_of_two_files() {
+        let home = tempfile::tempdir().unwrap();
+        let older = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        let newer = older + Duration::from_secs(60);
+        for (name, at) in [("first.log", older), ("second.log", newer)] {
+            let path = home.path().join(name);
+            fs::write(&path, "x").unwrap();
+            set_time(&path, at);
+        }
+        assert_eq!(newest_sign(home.path()), Some(newer));
+    }
+
+    #[test]
+    fn newest_sign_leaves_out_a_newer_folder_and_a_link() {
+        let home = tempfile::tempdir().unwrap();
+        let at = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        let log = home.path().join("check-baseline.log");
+        fs::write(&log, "x").unwrap();
+        set_time(&log, at);
+
+        let inner = home.path().join("nested");
+        fs::create_dir(&inner).unwrap();
+        fs::File::open(&inner)
+            .unwrap()
+            .set_modified(at + Duration::from_secs(3600))
+            .unwrap();
+        #[cfg(unix)]
+        {
+            let target = inner.join("newer-target.log");
+            fs::write(&target, "x").unwrap();
+            set_time(&target, at + Duration::from_secs(7200));
+            std::os::unix::fs::symlink(&target, home.path().join("link.log")).unwrap();
+        }
+        assert_eq!(newest_sign(home.path()), Some(at));
+    }
+
     #[test]
     fn gather_reads_a_running_program_an_off_worker_and_an_old_task() {
         use crate::{intake::Contract, queue, queue::New, services};
@@ -1407,6 +1483,81 @@ mod tests {
         check(
             &lines(&facts),
             "The board (web) has been running for",
+            Mark::Fine,
+            None,
+        );
+    }
+
+    #[test]
+    fn gather_sees_a_check_baseline_log_as_a_sign_of_life() {
+        use crate::{intake::Contract, queue, queue::New, services};
+
+        let home = tempfile::tempdir().unwrap();
+        services::save(
+            home.path(),
+            services::Service {
+                kind: services::WEB.into(),
+                worker: None,
+                pid: std::process::id(),
+                started: "Mon Dec 29 10:00:00 2026".into(),
+            },
+        )
+        .unwrap();
+        fs::write(
+            home.path().join("settings.toml"),
+            "[[workers]]\nname='local-w'\ncli='opencode'\nmodel='a/b'\n",
+        )
+        .unwrap();
+        let mut q = Queue::open(home.path()).unwrap();
+        q.set_off("local-w", "too expensive").unwrap();
+        let id = q
+            .add(&New {
+                project: Path::new("/projects/demo"),
+                source: "file",
+                source_key: "baseline",
+                contract: &Contract::parse(
+                    "goal='Baseline task'\ndone_when='d'\nkind='code'\npaths=['old.rs']",
+                )
+                .unwrap(),
+                worker: None,
+                priority: 2,
+            })
+            .unwrap()
+            .0;
+        let claim = q
+            .claim(
+                Some(id),
+                &queue::Owner {
+                    pid: 1,
+                    started: "x".into(),
+                },
+                |_| Ok(("local-w".into(), "sha".into())),
+            )
+            .unwrap()
+            .unwrap();
+        drop(q);
+
+        let run = home
+            .path()
+            .join("runs")
+            .join(id.to_string())
+            .join(claim.n.to_string());
+        fs::create_dir_all(&run).unwrap();
+        fs::write(run.join("check-baseline.log"), "ok\n").unwrap();
+
+        let started = "Mon Dec 29 10:00:00 2026";
+        let facts = gather_with(home.path(), |_| Some(started.into()));
+        assert_eq!(facts.tasks.len(), 1);
+        assert_eq!(facts.tasks[0].id, id);
+        assert_eq!(facts.tasks[0].state, State::Running);
+        assert!(
+            facts.tasks[0]
+                .sign_of_life
+                .is_some_and(|s| s < MAX_SILENCE_S)
+        );
+        check(
+            &lines(&facts),
+            &format!("Task {id} is alive"),
             Mark::Fine,
             None,
         );
