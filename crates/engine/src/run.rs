@@ -1231,23 +1231,25 @@ fn locks_hold_with(
     test: impl Fn(lock::Kind, &Path) -> Result<(), Vec<String>> + Sync,
 ) -> Result<(), String> {
     let outer = conyard_home.join("work").join(id);
+    let place = |kind: lock::Kind| outer.join(kind.name().replace(' ', "-"));
     let one = |kind: lock::Kind| {
-        let dir = outer.join(kind.name().replace(' ', "-"));
+        let dir = place(kind);
         fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        let result = test(kind, &dir);
-        let _ = fs::remove_dir_all(&dir);
-        result.map_err(|w| format!("the {} does not hold: {}", kind.name(), w.join("; ")))
+        test(kind, &dir).map_err(|w| format!("the {} does not hold: {}", kind.name(), w.join("; ")))
     };
-    let result = thread::scope(|s| {
-        let agent = s.spawn(|| one(lock::Kind::Agent));
-        let check = one(lock::Kind::Check);
-        agent
-            .join()
-            .unwrap_or_else(|_| Err("the lock test crashed".into()))
-            .and(check)
+    let kinds = [lock::Kind::Agent, lock::Kind::Check];
+    let [agent, check] = thread::scope(|s| {
+        kinds.map(|kind| s.spawn(move || one(kind))).map(|test| {
+            test.join()
+                .unwrap_or_else(|_| Err("the lock test crashed".into()))
+        })
     });
+    // Here and not in the threads, so that a crash leaves nothing either.
+    for kind in kinds {
+        let _ = fs::remove_dir_all(place(kind));
+    }
     let _ = fs::remove_dir(&outer);
-    result
+    agent.and(check)
 }
 
 fn locks_hold(home: &Path, conyard_home: &Path, id: &str) -> Result<(), String> {
@@ -2237,6 +2239,20 @@ mod tests {
                     .next()
                     .is_none()
             );
+        }
+    }
+
+    #[test]
+    fn a_crashed_lock_test_leaves_nothing_in_work() {
+        let dir = tempfile::tempdir().unwrap();
+        for crash in [lock::Kind::Agent, lock::Kind::Check] {
+            let why = locks_hold_with(dir.path(), "1", |kind, _| {
+                assert!(kind != crash, "made up");
+                Ok(())
+            });
+            assert_eq!(why, Err("the lock test crashed".into()));
+            let mut left = fs::read_dir(dir.path().join("work")).unwrap();
+            assert!(left.next().is_none());
         }
     }
 
