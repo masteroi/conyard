@@ -883,7 +883,7 @@ fn is_review_run(name: &str) -> bool {
     let Some((n, id)) = rest.split_once('-') else {
         return false;
     };
-    !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) && !id.is_empty()
+    !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) && run::work_id_pid(id).is_some()
 }
 
 fn retire_runs(place: &Place, queue: &Queue) -> Result<(), String> {
@@ -2318,27 +2318,40 @@ mod tests {
     fn old_review_folders_are_removed() {
         let f = Fixture::new();
         let runs = f.place.conyard_home.join("runs");
-        f.file(&runs.join("review-1-old").join("events.jsonl"), OLD);
-        f.file(&runs.join("review-2-new").join("events.jsonl"), RECENT);
-        fs::create_dir_all(runs.join("review-3-empty")).unwrap();
-        for name in ["review-x-1", "review-5", "review-5-", "reviews"] {
+        f.file(
+            &runs.join("review-1-1700000000-11").join("events.jsonl"),
+            OLD,
+        );
+        f.file(
+            &runs.join("review-2-1700000000-12").join("events.jsonl"),
+            RECENT,
+        );
+        fs::create_dir_all(runs.join("review-3-1700000000-13")).unwrap();
+        for name in [
+            "review-x-1",
+            "review-5",
+            "review-5-",
+            "review-1-notes",
+            "reviews",
+        ] {
             f.file(&runs.join(name).join("events.jsonl"), OLD);
         }
         let outside = f.place.conyard_home.join("outside");
         f.file(&outside.join("events.jsonl"), OLD);
-        std::os::unix::fs::symlink(&outside, runs.join("review-9-link")).unwrap();
+        std::os::unix::fs::symlink(&outside, runs.join("review-9-1700000000-14")).unwrap();
 
         retire_runs(&f.place, &f.queue).unwrap();
 
-        assert!(!runs.join("review-1-old").exists());
+        assert!(!runs.join("review-1-1700000000-11").exists());
         for name in [
-            "review-2-new",
-            "review-3-empty",
+            "review-2-1700000000-12",
+            "review-3-1700000000-13",
             "review-x-1",
             "review-5",
             "review-5-",
+            "review-1-notes",
             "reviews",
-            "review-9-link",
+            "review-9-1700000000-14",
         ] {
             assert!(runs.join(name).exists(), "{name} was removed");
         }
