@@ -871,8 +871,20 @@ pub fn ready(place: &Place) -> Result<Queue, String> {
 }
 
 /// Raw agent output is kept for 30 days, then removed for finished tasks (PLAN section 4).
-/// The database is left alone: only `runs/<task id>` folders are removed.
+/// The database is left alone: only `runs/<task id>` and `runs/review-<n>-<id>`
+/// folders are removed.
 const KEEP_RUNS: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+
+/// The name of a review's run folder, made in `review.rs` as `review-<n>-<id>`.
+fn is_review_run(name: &str) -> bool {
+    let Some(rest) = name.strip_prefix("review-") else {
+        return false;
+    };
+    let Some((n, id)) = rest.split_once('-') else {
+        return false;
+    };
+    !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) && run::work_id_pid(id).is_some()
+}
 
 fn retire_runs(place: &Place, queue: &Queue) -> Result<(), String> {
     let ended: HashSet<i64> = queue
@@ -889,12 +901,16 @@ fn retire_runs(place: &Place, queue: &Queue) -> Result<(), String> {
         let Some(name) = file_name.to_str() else {
             continue;
         };
-        let Ok(id) = name.parse::<i64>() else {
-            continue;
-        };
-        if id.to_string() != name || !ended.contains(&id) {
+        let task_id = name.parse::<i64>().ok().filter(|id| id.to_string() == name);
+        if task_id.is_none() && !is_review_run(name) {
             continue;
         }
+        if let Some(id) = task_id
+            && !ended.contains(&id)
+        {
+            continue;
+        }
+        // `file_type` does not follow links, so a link with a fitting name stays.
         if !entry.file_type().is_ok_and(|f| f.is_dir()) {
             continue;
         }
@@ -2296,6 +2312,53 @@ mod tests {
         for name in ["notes", "1-old", "01", "999", "+1"] {
             assert!(runs.join(name).exists(), "{name} was removed");
         }
+    }
+
+    #[test]
+    fn old_review_folders_are_removed() {
+        let f = Fixture::new();
+        let runs = f.place.conyard_home.join("runs");
+        f.file(
+            &runs.join("review-1-1700000000-11").join("events.jsonl"),
+            OLD,
+        );
+        f.file(
+            &runs.join("review-2-1700000000-12").join("events.jsonl"),
+            RECENT,
+        );
+        fs::create_dir_all(runs.join("review-3-1700000000-13")).unwrap();
+        for name in [
+            "review-x-1",
+            "review-5",
+            "review-5-",
+            "review-1-notes",
+            "reviews",
+        ] {
+            f.file(&runs.join(name).join("events.jsonl"), OLD);
+        }
+        let outside = f.place.conyard_home.join("outside");
+        f.file(&outside.join("events.jsonl"), OLD);
+        std::os::unix::fs::symlink(&outside, runs.join("review-9-1700000000-14")).unwrap();
+
+        retire_runs(&f.place, &f.queue).unwrap();
+
+        assert!(!runs.join("review-1-1700000000-11").exists());
+        for name in [
+            "review-2-1700000000-12",
+            "review-3-1700000000-13",
+            "review-x-1",
+            "review-5",
+            "review-5-",
+            "review-1-notes",
+            "reviews",
+            "review-9-1700000000-14",
+        ] {
+            assert!(runs.join(name).exists(), "{name} was removed");
+        }
+        assert!(
+            outside.join("events.jsonl").exists(),
+            "the link was followed"
+        );
     }
 
     #[test]
