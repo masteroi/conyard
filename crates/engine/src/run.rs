@@ -1223,22 +1223,38 @@ fn first_prompt(job: &Job) -> Result<String, String> {
     Ok(text)
 }
 
-fn locks_hold(home: &Path, conyard_home: &Path, id: &str) -> Result<(), String> {
-    let test = |kind: lock::Kind| {
-        let name = kind.name().replace(' ', "-");
-        let dir = conyard_home.join("work").join(id).join(name);
+/// Runs the test of both locks at the same time under `work/<id>`, and removes
+/// that outer folder afterwards only when it is empty: an attempt may use it too.
+fn locks_hold_with(
+    conyard_home: &Path,
+    id: &str,
+    test: impl Fn(lock::Kind, &Path) -> Result<(), Vec<String>> + Sync,
+) -> Result<(), String> {
+    let outer = conyard_home.join("work").join(id);
+    let place = |kind: lock::Kind| outer.join(kind.name().replace(' ', "-"));
+    let one = |kind: lock::Kind| {
+        let dir = place(kind);
         fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        let result = lock::self_test(kind, home, &dir);
-        let _ = fs::remove_dir_all(&dir);
-        result.map_err(|w| format!("the {} does not hold: {}", kind.name(), w.join("; ")))
+        test(kind, &dir).map_err(|w| format!("the {} does not hold: {}", kind.name(), w.join("; ")))
     };
-    thread::scope(|s| {
-        let agent = s.spawn(|| test(lock::Kind::Agent));
-        let check = test(lock::Kind::Check);
-        agent
-            .join()
-            .unwrap_or_else(|_| Err("the lock test crashed".into()))
-            .and(check)
+    let kinds = [lock::Kind::Agent, lock::Kind::Check];
+    let [agent, check] = thread::scope(|s| {
+        kinds.map(|kind| s.spawn(move || one(kind))).map(|test| {
+            test.join()
+                .unwrap_or_else(|_| Err("the lock test crashed".into()))
+        })
+    });
+    // Here and not in the threads, so that a crash leaves nothing either.
+    for kind in kinds {
+        let _ = fs::remove_dir_all(place(kind));
+    }
+    let _ = fs::remove_dir(&outer);
+    agent.and(check)
+}
+
+fn locks_hold(home: &Path, conyard_home: &Path, id: &str) -> Result<(), String> {
+    locks_hold_with(conyard_home, id, |kind, dir| {
+        lock::self_test(kind, home, dir)
     })
 }
 
@@ -2184,6 +2200,74 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    /// Runs the lock folder helper with a fake test of one lock.
+    fn lock_tests(dir: &Path, id: &str, fail: Option<lock::Kind>) -> Result<(), String> {
+        locks_hold_with(dir, id, |kind, _| {
+            if Some(kind) == fail {
+                return Err(vec![format!("{} failed", kind.name())]);
+            }
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn two_good_lock_tests_leave_nothing_in_work() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(lock_tests(dir.path(), "1", None), Ok(()));
+        assert!(
+            fs::read_dir(dir.path().join("work"))
+                .unwrap()
+                .next()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn a_failed_lock_test_leaves_nothing_in_work_and_names_the_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        for fail in [lock::Kind::Agent, lock::Kind::Check] {
+            let why = lock_tests(dir.path(), "1", Some(fail)).unwrap_err();
+            assert_eq!(
+                why,
+                format!("the {} does not hold: {} failed", fail.name(), fail.name())
+            );
+            assert!(
+                fs::read_dir(dir.path().join("work"))
+                    .unwrap()
+                    .next()
+                    .is_none()
+            );
+        }
+    }
+
+    #[test]
+    fn a_crashed_lock_test_leaves_nothing_in_work() {
+        let dir = tempfile::tempdir().unwrap();
+        for crash in [lock::Kind::Agent, lock::Kind::Check] {
+            let why = locks_hold_with(dir.path(), "1", |kind, _| {
+                assert!(kind != crash, "made up");
+                Ok(())
+            });
+            assert_eq!(why, Err("the lock test crashed".into()));
+            let mut left = fs::read_dir(dir.path().join("work")).unwrap();
+            assert!(left.next().is_none());
+        }
+    }
+
+    #[test]
+    fn a_lock_test_leaves_another_file_in_the_outer_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let outer = dir.path().join("work").join("1");
+        fs::create_dir_all(&outer).unwrap();
+        fs::write(outer.join("keep"), "still here").unwrap();
+        assert_eq!(lock_tests(dir.path(), "1", None), Ok(()));
+        assert_eq!(
+            fs::read_to_string(outer.join("keep")).unwrap(),
+            "still here"
+        );
+        assert_eq!(fs::read_dir(&outer).unwrap().count(), 1);
     }
 
     fn baseline_report(passed: bool, tests: &[(&str, check::Status)]) -> Report {
