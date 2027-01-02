@@ -38,6 +38,7 @@ pub mod queue;
 pub mod reasons;
 pub mod recheck;
 pub mod refusal;
+pub mod repair;
 pub mod review;
 pub mod run;
 pub mod runner;

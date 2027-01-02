@@ -14,7 +14,7 @@ from pathlib import Path
 
 # Modules that nothing uses yet, and why they stay: name -> reason, with an issue where there is one.
 ALLOWED = {
-    "engine::leaks": "unconnected (#806)",
+    "engine::repair": "next step of #497",
     "engine::lint": "unconnected (#806)",
     "engine::new_packages": "first step of #550",
     "engine::meter::window": "first step of #220",

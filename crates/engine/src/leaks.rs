@@ -50,6 +50,24 @@ pub fn find(patch: &str) -> Vec<Leak> {
     found
 }
 
+/// The text without its lines that hold a likely secret. A private key goes as a whole.
+pub fn hide(text: &str) -> String {
+    let mut in_key = false;
+    let mut kept = String::with_capacity(text.len());
+    for line in text.lines() {
+        let found = classify(line);
+        in_key |= found == Some("private key");
+        if in_key || found.is_some() {
+            kept += "(a line with a likely secret was here)";
+            in_key &= !line.contains("-----END");
+        } else {
+            kept += line;
+        }
+        kept.push('\n');
+    }
+    kept
+}
+
 /// The line that opens a hunk: `@@ -1,2 +3,4 @@ fn name()`.
 fn hunk(raw: &str) -> Option<(usize, usize, usize)> {
     let (ranges, _) = raw.strip_prefix("@@ -")?.split_once(" @@")?;
@@ -293,6 +311,20 @@ mod tests {
             )],
         );
         assert!(find(&p).is_empty());
+    }
+
+    #[test]
+    fn hides_a_whole_private_key_and_keeps_the_rest() {
+        let (begin, end) = ("-----BEGIN", "PRIVATE KEY-----");
+        let text = format!("one\n{begin} {end}\nabc\n-----END {end}\ntwo\n");
+        let hidden = hide(&text);
+        assert!(hidden.starts_with("one\n") && hidden.ends_with("\ntwo\n"));
+        assert!(
+            !hidden.contains("abc") && !hidden.contains("KEY"),
+            "{hidden}"
+        );
+        assert_eq!(hidden.lines().count(), 5);
+        assert_eq!(hide("one\ntwo\n"), "one\ntwo\n");
     }
 
     #[test]
