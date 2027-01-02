@@ -28,7 +28,7 @@ pub fn run(
     if !settings.workers.iter().any(|w| w.name == name) {
         return Err(format!("{name} is not an approved worker of the settings"));
     }
-    let queue = Queue::open(&conyard_home)?;
+    let mut queue = Queue::open(&conyard_home)?;
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|e| e.to_string())?
@@ -64,8 +64,14 @@ pub fn run(
             queue.set_budget_tokens(name, n)?;
         }
     }
+    let woken = if on || clear { queue.wake(name)? } else { 0 };
     for line in lines(name, &queue.limits(name)?, now) {
         println!("{line}");
+    }
+    if woken == 1 {
+        println!("1 waiting task can start now.");
+    } else if woken > 1 {
+        println!("{woken} waiting tasks can start now.");
     }
     Ok(true)
 }

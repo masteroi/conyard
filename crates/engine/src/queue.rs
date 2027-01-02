@@ -1385,6 +1385,36 @@ impl Queue {
         tx.commit().map_err(text)
     }
 
+    /// Lets the waiting tasks of `worker`, and those that name no worker, try at once.
+    /// Clears their reason and waiting time and writes a `woken` event for each, in one
+    /// transaction. Other workers, tasks without a waiting time and other states are left alone.
+    pub fn wake(&mut self, worker: &str) -> Result<usize, String> {
+        let tx = self.write()?;
+        let mut q = tx
+            .prepare(
+                "SELECT id FROM tasks WHERE state = 'queued' AND not_before IS NOT NULL
+                 AND (worker = ?1 OR worker IS NULL)",
+            )
+            .map_err(text)?;
+        let ids: Vec<i64> = q
+            .query_map([worker], |r| r.get(0))
+            .map_err(text)?
+            .collect::<Result<_, _>>()
+            .map_err(text)?;
+        drop(q);
+        let why = format!("{worker} was switched on");
+        for id in &ids {
+            tx.execute(
+                "UPDATE tasks SET reason = NULL, not_before = NULL WHERE id = ?1",
+                [id],
+            )
+            .map_err(text)?;
+            event(&tx, *id, None, "woken", &why)?;
+        }
+        tx.commit().map_err(text)?;
+        Ok(ids.len())
+    }
+
     /// Writes something worth knowing about a running attempt into the history. It changes no
     /// state, and only the owner of the attempt may do it.
     pub fn note(&mut self, claim: &Claim, kind: &str, data: &str) -> Result<(), String> {
@@ -3973,6 +4003,95 @@ mod tests {
         assert_eq!(q.postponements(id).unwrap(), 1, "neither one more nor none");
         let last = q.events(id).unwrap().pop().unwrap();
         assert_eq!((last.1.as_str(), last.2.as_str()), ("limited", "resting"));
+    }
+
+    #[test]
+    fn switching_a_worker_on_wakes_its_waiting_tasks_and_those_without_a_worker() {
+        let (_home, mut q) = open();
+        let named = add_worker(&mut q, "named", "'a'", 0, Some("w"));
+        let any = add(&mut q, "any", "'b'", 1);
+        let tasks = [named, any];
+        for &id in &tasks {
+            let c = claim_number(&mut q, id);
+            q.postpone(&c, "cooling down", now() + 60, None, None, None, true)
+                .unwrap();
+            assert_eq!(q.postponements(id).unwrap(), 1);
+        }
+        let before = tasks.map(|id| q.events(id).unwrap().len());
+
+        assert_eq!(q.wake("w").unwrap(), 2);
+        for (id, n) in tasks.into_iter().zip(before) {
+            let task = q.task(id).unwrap();
+            assert_eq!(task.state, Queued);
+            assert_eq!(task.reason, None);
+            assert_eq!(task.not_before, None);
+            let events = q.timeline(id).unwrap();
+            assert_eq!(events.len(), n + 1);
+            assert_eq!(
+                (events[n].1, events[n].2.as_str(), events[n].3.as_str()),
+                (None, "woken", "w was switched on")
+            );
+            assert_eq!(q.postponements(id).unwrap(), 1);
+        }
+
+        let after = tasks.map(|id| q.events(id).unwrap().len());
+        assert_eq!(q.wake("w").unwrap(), 0, "a second call wakes none");
+        for (id, n) in tasks.into_iter().zip(after) {
+            assert_eq!(q.events(id).unwrap().len(), n);
+        }
+        assert_eq!(
+            claim(&mut q).unwrap().task.id,
+            named,
+            "the woken task starts at once"
+        );
+    }
+
+    #[test]
+    fn waking_leaves_other_workers_untimed_tasks_and_review_alone() {
+        let (_home, mut q) = open();
+        let other = add_worker(&mut q, "other", "'a'", 0, Some("other"));
+        let untimed = add_worker(&mut q, "untimed", "'b'", 1, Some("w"));
+        let review = add_worker(&mut q, "review", "'c'", 2, Some("w"));
+        let c = claim_number(&mut q, other);
+        q.postpone(&c, "cooling down", now() + 60, None, None, None, true)
+            .unwrap();
+        q.db.execute(
+            "UPDATE tasks SET reason = 'cooling down' WHERE id = ?1",
+            [untimed],
+        )
+        .unwrap();
+        let c = claim_number(&mut q, review);
+        q.step(&c, Checking).unwrap();
+        q.finish(&c, &ending(Review)).unwrap();
+        q.db.execute(
+            "UPDATE tasks SET reason = 'waiting', not_before = ?1 WHERE id = ?2",
+            params![now() + 60, review],
+        )
+        .unwrap();
+
+        let tasks = [other, untimed, review];
+        let before: Vec<_> = tasks
+            .iter()
+            .map(|id| {
+                let t = q.task(*id).unwrap();
+                (
+                    t.state,
+                    t.reason,
+                    t.not_before,
+                    q.events(*id).unwrap().len(),
+                )
+            })
+            .collect();
+        assert_eq!(q.wake("w").unwrap(), 0);
+        for (id, expected) in tasks.into_iter().zip(before) {
+            let t = q.task(id).unwrap();
+            assert_eq!(
+                (t.state, t.reason, t.not_before),
+                (expected.0, expected.1, expected.2)
+            );
+            assert_eq!(q.events(id).unwrap().len(), expected.3);
+        }
+        assert_eq!(q.postponements(other).unwrap(), 1);
     }
 
     #[test]
