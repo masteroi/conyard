@@ -3,7 +3,7 @@
 ## Goal
 When many tasks run, the user sees at a glance what runs, who does it, what needs them, and what is ready for them.
 The board is calm and dense, like a control room.
-Amber marks what waits, above all what needs a person.
+Amber marks what needs a person, and a code review that waits.
 Colour is never the only sign.
 No emoji.
 
@@ -75,7 +75,7 @@ When no task is running or checking, that line says in one line why, such as `No
 All other workers fold into one closed line that counts them by state and leaves out zeros, such as `8 idle, 1 cooling down, 1 off`; opening it shows the three groups `◆ Conyard's own harness`, `↗ Through other programs` then `◇ Only reviews`, each with its heading and small name-and-state chips, leaving out an empty group and stacking the groups on a narrow page.
 The marks name how each worker runs: `◆` Conyard's own agent, `↗` through another program, and `◇` only reviews.
 Without other workers the fold is left out.
-Amber marks what waits, above all what needs a person.
+Amber marks what needs a person, and a code review that waits.
 
 ## Insights
 One row per worker.
