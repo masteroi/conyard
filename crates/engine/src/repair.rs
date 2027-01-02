@@ -32,7 +32,7 @@ impl Answers for GitHub {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Next {
-    /// A check runs once more. The next look sees how it ended.
+    /// A check runs once more, or will. The next look sees how it ended.
     Wait,
     /// The change is to blame, and this is the proof.
     Repair(Proof),
@@ -93,7 +93,7 @@ pub fn look(failed: &[FailedCheck], main: &str, github: &dyn Answers) -> Result<
             continue;
         };
         match github.repeat_once(link)? {
-            Some(Repeat::Started) => return Ok(Next::Wait),
+            Some(Repeat::Waits) => return Ok(Next::Wait),
             Some(Repeat::Already) => {}
             None => {
                 skip("is no failed job that Conyard can read");
@@ -203,7 +203,7 @@ mod tests {
     #[test]
     fn a_first_failure_only_waits() {
         let mut github = fake();
-        github.repeat = |_| Ok(Some(Repeat::Started));
+        github.repeat = |_| Ok(Some(Repeat::Waits));
         assert_eq!(
             look(&checks(&["test", "lint"]), "m1", &github),
             Ok(Next::Wait)
@@ -397,7 +397,7 @@ mod tests {
     #[test]
     fn a_repeated_check_or_a_silent_github_changes_nothing() {
         let (_home, mut q, id, mut github) = published();
-        github.repeat = |_| Ok(Some(Repeat::Started));
+        github.repeat = |_| Ok(Some(Repeat::Waits));
         assert_eq!(act(&mut q, id, "c1", &red(), 2, &main, &github), Ok(None));
         github.repeat = |_| Err("offline".into());
         assert!(act(&mut q, id, "c1", &red(), 2, &main, &github).is_err());

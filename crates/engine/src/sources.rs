@@ -29,11 +29,12 @@ pub struct Found {
     pub ready: Result<Contract, String>,
 }
 
-/// What happened when a failed job was offered one more run.
+/// What counts after a failed job was offered one more run.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Repeat {
-    /// It runs again now, or did so since this link was made. The newest link says how it ended.
-    Started,
+    /// Its failure does not count yet: it runs again now or did so since this link was made, or it
+    /// cannot run again before the other jobs of the run end. A later look finds out.
+    Waits,
     /// This link is to a later run of the job, so its failure counts.
     Already,
 }
@@ -137,14 +138,14 @@ impl GitHub {
             let path = format!("repos/{repo}/actions/runs/{run}");
             let now = publish::tool("gh", &["api", &path, "--jq", ".status"], &self.dir)?;
             if now.trim() != "completed" {
-                return Ok(Some(Repeat::Started));
+                return Ok(Some(Repeat::Waits));
             }
             let words = ["run", "rerun", &run, "--repo", &repo, "--failed"];
             publish::tool("gh", &words, &self.dir)?;
         }
         Ok(Some(match next {
             Next::Counts => Repeat::Already,
-            _ => Repeat::Started,
+            _ => Repeat::Waits,
         }))
     }
 
