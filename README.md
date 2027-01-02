@@ -16,7 +16,7 @@ and accepts the result only when its own checks prove it.
 ![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Linux-0F172A)
 ![Status](https://img.shields.io/badge/status-early%20development-F59E0B)
 
-[Features](#what-it-does-today) · [Quick start](#quick-start) · [How it works](#how-it-works) · [Roadmap](#roadmap) · [Contributing](CONTRIBUTING.md) · [Plan](docs/PLAN.md) · [All features](docs/FEATURES.md)
+[Guide](docs/GUIDE.md) · [Features](#what-it-does-today) · [Quick start](#quick-start) · [How it works](#how-it-works) · [Roadmap](#roadmap) · [Contributing](CONTRIBUTING.md) · [Plan](docs/PLAN.md) · [All features](docs/FEATURES.md)
 
 </div>
 
